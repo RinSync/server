@@ -56,6 +56,7 @@ func AcceptBotEvent(ctx context.Context,tx *sql.Tx,origin,audience,id string,bod
  if json.Unmarshal(body,&e)!=nil||e.Type!="message.created"{return nil}
  d:=e.Data
  if !strings.HasPrefix(d.Application,audience+"/apps/")||!strings.HasPrefix(d.Community,origin+"/communities/")||!strings.HasPrefix(d.Installation,origin+"/installations/")||!strings.HasPrefix(d.Channel,origin+"/channels/")||!strings.HasPrefix(d.Message,origin+"/messages/")||d.Epoch==0||len(d.Body)==0||len(d.Body)>16384{return ErrInvalid}
- _,err:=tx.ExecContext(ctx,"INSERT INTO bot_events(origin,event_id,application_id,body) SELECT $1,$2,id,$4::jsonb FROM applications WHERE id=$3 AND NOT disabled ON CONFLICT DO NOTHING",origin,id,d.Application,string(body))
+ if _,err:=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",d.Installation);err!=nil{return err}
+ _,err:=tx.ExecContext(ctx,"INSERT INTO bot_events(origin,event_id,application_id,body) SELECT $1,$2,id,$4::jsonb FROM applications WHERE id=$3 AND NOT disabled AND NOT EXISTS(SELECT 1 FROM remote_installation_revocations WHERE installation_id=$5 AND origin=$1 AND application_id=$3) ON CONFLICT DO NOTHING",origin,id,d.Application,string(body),d.Installation)
  return err
 }
