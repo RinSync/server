@@ -10,6 +10,7 @@ import (
 
  "github.com/RinSync/server/internal/auth"
  "github.com/RinSync/server/internal/community"
+ "github.com/RinSync/server/internal/media"
 )
 
 type API struct {
@@ -19,6 +20,7 @@ type API struct {
  AllowRegistration bool
  authSlots chan struct{}
  Hub *Hub
+ MediaFiles *media.Filesystem
 }
 
 func New(accounts auth.Accounts,sessions auth.Sessions,communities community.Store,allowRegistration bool)*API{
