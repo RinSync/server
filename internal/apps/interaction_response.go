@@ -21,6 +21,7 @@ type ResponseAction struct {
  Kind string `json:"kind"`
  Ephemeral bool `json:"ephemeral"`
  Body string `json:"body"`
+ Embeds []Embed `json:"embeds,omitempty"`
 }
 
 func responseID(a ResponseAction)string{
@@ -30,8 +31,8 @@ func responseID(a ResponseAction)string{
 func validResponse(a ResponseAction,origin,audience string)bool{
  if !resourceAt(a.Application,origin,"apps")||!resourceAt(a.Interaction,audience,"interactions")||!requestPattern.MatchString(a.RequestID){return false}
  switch a.Kind{
- case "defer","delete_reply":return a.Body==""
- case "reply","edit_reply","follow_up":return utf8.ValidString(a.Body)&&strings.TrimSpace(a.Body)!=""&&len(a.Body)<=16384
+ case "defer","delete_reply":return a.Body==""&&len(a.Embeds)==0
+ case "reply","edit_reply","follow_up":return utf8.ValidString(a.Body)&&strings.TrimSpace(a.Body)!=""&&len(a.Body)<=16384&&ValidateEmbeds(a.Embeds)
  default:return false
  }
 }
@@ -53,32 +54,33 @@ func ExecuteResponse(ctx context.Context,tx *sql.Tx,origin,audience string,a Res
  var fresh bool
  if err=tx.QueryRowContext(ctx,"SELECT created_at>now()-interval '15 minutes' FROM command_interactions WHERE id=$1",a.Interaction).Scan(&fresh);err!=nil{return err}
  if !fresh{return ErrDenied}
+ embeds,err:=encodeEmbeds(a.Embeds);if err!=nil{return err}
  var state string
  var ephemeral bool
  err=tx.QueryRowContext(ctx,"SELECT state,ephemeral FROM interaction_responses WHERE interaction_id=$1",a.Interaction).Scan(&state,&ephemeral)
  if errors.Is(err,sql.ErrNoRows){
   if a.Kind!="reply"&&a.Kind!="defer"{return ErrConflict}
   next:="responded";if a.Kind=="defer"{next="deferred"}
-  _,err=tx.ExecContext(ctx,"INSERT INTO interaction_responses(interaction_id,state,ephemeral,body) VALUES($1,$2,$3,$4)",a.Interaction,next,a.Ephemeral,a.Body)
+  _,err=tx.ExecContext(ctx,"INSERT INTO interaction_responses(interaction_id,state,ephemeral,body,embeds) VALUES($1,$2,$3,$4,$5::jsonb)",a.Interaction,next,a.Ephemeral,a.Body,embeds)
  }else if err==nil{
   // Visibility of the initial response is immutable; follow-ups may be
   // more restrictive but must not widen an ephemeral interaction.
   switch a.Kind{
   case "reply":
    if state!="deferred"||ephemeral!=a.Ephemeral{return ErrConflict}
-   _,err=tx.ExecContext(ctx,"UPDATE interaction_responses SET state='responded',body=$2,updated_at=now() WHERE interaction_id=$1",a.Interaction,a.Body)
+   _,err=tx.ExecContext(ctx,"UPDATE interaction_responses SET state='responded',body=$2,embeds=$3::jsonb,updated_at=now() WHERE interaction_id=$1",a.Interaction,a.Body,embeds)
   case "edit_reply":
    if state!="responded"||ephemeral!=a.Ephemeral{return ErrConflict}
-   _,err=tx.ExecContext(ctx,"UPDATE interaction_responses SET body=$2,updated_at=now() WHERE interaction_id=$1",a.Interaction,a.Body)
+   _,err=tx.ExecContext(ctx,"UPDATE interaction_responses SET body=$2,embeds=$3::jsonb,updated_at=now() WHERE interaction_id=$1",a.Interaction,a.Body,embeds)
   case "delete_reply":
    if state!="responded"||ephemeral!=a.Ephemeral{return ErrConflict}
-   _,err=tx.ExecContext(ctx,"UPDATE interaction_responses SET state='deleted',body='',updated_at=now() WHERE interaction_id=$1",a.Interaction)
+   _,err=tx.ExecContext(ctx,"UPDATE interaction_responses SET state='deleted',body='',embeds='[]'::jsonb,updated_at=now() WHERE interaction_id=$1",a.Interaction)
   case "follow_up":
    if (state!="responded"&&state!="deleted")||(ephemeral&&!a.Ephemeral){return ErrConflict}
    var count int
    if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM interaction_followups WHERE interaction_id=$1",a.Interaction).Scan(&count);err!=nil{return err}
    if count>=100{return ErrConflict}
-   _,err=tx.ExecContext(ctx,"INSERT INTO interaction_followups(id,interaction_id,ephemeral,body) VALUES($1,$2,$3,$4)",audience+"/interaction-followups/"+responseID(a),a.Interaction,a.Ephemeral,a.Body)
+   _,err=tx.ExecContext(ctx,"INSERT INTO interaction_followups(id,interaction_id,ephemeral,body,embeds) VALUES($1,$2,$3,$4,$5::jsonb)",audience+"/interaction-followups/"+responseID(a),a.Interaction,a.Ephemeral,a.Body,embeds)
   default:return ErrConflict
   }
  }
@@ -117,7 +119,9 @@ type InteractionResponse struct {
 func(s Installer) ReadResponse(ctx context.Context,actor,id string)(InteractionResponse,error){
  if s.DB==nil||!resourceAt(id,s.Origin,"interactions"){return InteractionResponse{},ErrInvalid}
  var out InteractionResponse
- err:=s.DB.QueryRowContext(ctx,"SELECT COALESCE(r.state,'pending'),COALESCE(r.ephemeral,false),COALESCE(r.body,'') FROM command_interactions c JOIN community_members m ON m.community_id=c.community_id AND m.user_id=$2 LEFT JOIN interaction_responses r ON r.interaction_id=c.id WHERE c.id=$1 AND (c.actor_id=$2 OR (r.state IN ('responded','deleted') AND NOT r.ephemeral))",id,actor).Scan(&out.State,&out.Ephemeral,&out.Body)
+ var raw []byte
+ err:=s.DB.QueryRowContext(ctx,"SELECT COALESCE(r.state,'pending'),COALESCE(r.ephemeral,false),COALESCE(r.body,''),COALESCE(r.embeds,'[]'::jsonb) FROM command_interactions c JOIN community_members m ON m.community_id=c.community_id AND m.user_id=$2 LEFT JOIN interaction_responses r ON r.interaction_id=c.id WHERE c.id=$1 AND (c.actor_id=$2 OR (r.state IN ('responded','deleted') AND NOT r.ephemeral))",id,actor).Scan(&out.State,&out.Ephemeral,&out.Body,&raw)
  if errors.Is(err,sql.ErrNoRows){return out,ErrDenied}
+ if err!=nil{return out,err};err=json.Unmarshal(raw,&out.Embeds)
  return out,err
 }
