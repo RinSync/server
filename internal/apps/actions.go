@@ -89,6 +89,7 @@ func SubmitSend(ctx context.Context,db *sql.DB,origin,audience,application strin
 func ProjectEvent(ctx context.Context,tx *sql.Tx,origin,audience,id string,body []byte)error{
  var e struct{Type string `json:"type"`;Data json.RawMessage `json:"data"`}
  if err:=json.Unmarshal(body,&e);err!=nil{return ErrInvalid}
+ if e.Type=="installation.revoked" {var d Revocation;if json.Unmarshal(e.Data,&d)!=nil{return ErrInvalid};return AcceptRevocation(ctx,tx,origin,audience,d)}
  if e.Type!="bot.message.send"{return AcceptBotEvent(ctx,tx,origin,audience,id,body)}
  var a SendAction
  d:=json.NewDecoder(bytes.NewReader(e.Data));d.DisallowUnknownFields()
