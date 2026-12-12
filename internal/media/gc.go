@@ -17,21 +17,22 @@ func(s Store) CollectExpired(ctx context.Context)error{
  ), removed AS (
  DELETE FROM media_uploads a USING victims v WHERE a.id=v.id
  RETURNING a.storage_backend,a.storage_key
- ) INSERT INTO media_gc(storage_key) SELECT storage_key FROM removed WHERE storage_backend='filesystem' ON CONFLICT DO NOTHING`)
+ ) INSERT INTO media_gc(storage_backend,storage_key) SELECT storage_backend,storage_key FROM removed WHERE storage_backend IN ('filesystem','s3') ON CONFLICT DO NOTHING`)
  if err!=nil{return err};return tx.Commit()
 }
 
 func(s Store) CollectBlob(ctx context.Context)(bool,error){
- if s.Files==nil{return false,nil}
+ if s.Files==nil&&s.Objects==nil{return false,nil}
  tx,err:=s.DB.BeginTx(ctx,nil);if err!=nil{return false,err};defer tx.Rollback()
- var key string
- err=tx.QueryRowContext(ctx,"SELECT storage_key FROM media_gc ORDER BY queued_at,storage_key LIMIT 1 FOR UPDATE SKIP LOCKED").Scan(&key)
+ var backend,key string
+ err=tx.QueryRowContext(ctx,"SELECT storage_backend,storage_key FROM media_gc ORDER BY queued_at,storage_key LIMIT 1 FOR UPDATE SKIP LOCKED").Scan(&backend,&key)
  if errors.Is(err,sql.ErrNoRows){return false,nil};if err!=nil{return false,err}
  var referenced bool
- if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM media_uploads WHERE storage_backend='filesystem' AND storage_key=$1)",key).Scan(&referenced);err!=nil{return false,err}
+ if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM media_uploads WHERE storage_backend=$1 AND storage_key=$2)",backend,key).Scan(&referenced);err!=nil{return false,err}
  if referenced{return false,errors.New("queued media object still referenced")}
- if err=s.Files.Delete(ctx,key);err!=nil{return false,err}
- if _,err=tx.ExecContext(ctx,"DELETE FROM media_gc WHERE storage_key=$1",key);err!=nil{return false,err}
+ target:=s.blobBackend(backend);if target==nil{return false,errors.New("media cleanup backend unavailable")}
+ if err=target.Delete(ctx,key);err!=nil{return false,err}
+ if _,err=tx.ExecContext(ctx,"DELETE FROM media_gc WHERE storage_backend=$1 AND storage_key=$2",backend,key);err!=nil{return false,err}
  return true,tx.Commit()
 }
 
