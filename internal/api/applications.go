@@ -12,6 +12,29 @@ import (
 // has been configured by the operator.
 func(a *API) RegisterApplications(m *http.ServeMux,installer apps.Installer){
  if installer.DB==nil||installer.Resolve==nil{return}
+ m.HandleFunc("GET /api/v1/interactions/modal",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
+  w.Header().Set("Cache-Control","no-store")
+  modal,err:=installer.ReadModal(r.Context(),actor,r.URL.Query().Get("interaction_id"))
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_interaction")
+  case errors.Is(err,apps.ErrDenied):fail(w,404,"not_found")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,200,modal)
+  }
+ }))
+ m.HandleFunc("POST /api/v1/interactions/modal",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
+  w.Header().Set("Cache-Control","no-store")
+  var in struct{Interaction string `json:"interaction_id"`;Values map[string]string `json:"values"`}
+  if !decode(w,r,&in){return}
+  id,err:=installer.SubmitModal(r.Context(),actor,in.Interaction,in.Values)
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_modal")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case errors.Is(err,apps.ErrConflict):fail(w,409,"already_submitted")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,202,map[string]string{"interaction_id":id,"status":"queued"})
+  }
+ }))
  m.HandleFunc("GET /api/v1/interactions/followups",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
   w.Header().Set("Cache-Control","no-store")
   result,err:=installer.ReadFollowups(r.Context(),actor,r.URL.Query().Get("interaction_id"))
