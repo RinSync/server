@@ -11,7 +11,7 @@ import (
 )
 
 func(a *API) registerMedia(m *http.ServeMux){
- store:=media.Store{DB:a.Communities.DB,Origin:a.Communities.Origin,Files:a.MediaFiles}
+ store:=media.Store{DB:a.Communities.DB,Origin:a.Communities.Origin,Files:a.MediaFiles,Objects:a.MediaObjects,WriteBackend:a.MediaWriteBackend}
  slots:=make(chan struct{},4)
  m.HandleFunc("POST /api/v1/attachments",a.require(func(w http.ResponseWriter,r *http.Request,actor,token string){
   if r.Header.Get("Content-Type")!="application/octet-stream"{fail(w,415,"binary_required");return}
