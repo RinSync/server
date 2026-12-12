@@ -17,7 +17,10 @@ type AcceptedEvent struct {
  Body []byte
 }
 
-type Inbox struct { DB *sql.DB }
+type Inbox struct {
+ DB *sql.DB
+ Project func(context.Context,*sql.Tx,string,string,string,[]byte)error
+}
 
 // Accept persists a previously authenticated event and its nonce atomically.
 // The caller must verify signature, audience, expiry and body before calling.
@@ -44,6 +47,7 @@ func (i Inbox) Accept(ctx context.Context, e AcceptedEvent) (bool,error) {
   if err!=nil{return false,err}
   if audience!=e.Audience || !bytes.Equal(body,e.Body){return false,ErrEventConflict}
  }
+ if n==1 && i.Project!=nil {if err=i.Project(ctx,tx,e.Origin,e.Audience,e.ID,e.Body);err!=nil{return false,err}}
  if err=tx.Commit();err!=nil{return false,err}
  return n==1,nil
 }
