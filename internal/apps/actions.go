@@ -24,6 +24,7 @@ type SendAction struct {
  RequestID string `json:"request_id"`
  Body string `json:"body"`
  Embeds []Embed `json:"embeds,omitempty"`
+ Components []ActionRow `json:"components,omitempty"`
 }
 var requestPattern=regexp.MustCompile("^[A-Za-z0-9_-]{16,128}$")
 
@@ -36,7 +37,7 @@ func actionID(a SendAction)string{
  return hex.EncodeToString(sum[:])
 }
 func validAction(a SendAction,origin,audience string)bool{
- return resourceAt(a.Application,origin,"apps")&&resourceAt(a.Installation,audience,"installations")&&resourceAt(a.Community,audience,"communities")&&resourceAt(a.Channel,audience,"channels")&&a.Epoch>0&&a.Epoch<=9223372036854775807&&requestPattern.MatchString(a.RequestID)&&utf8.ValidString(a.Body)&&strings.TrimSpace(a.Body)!=""&&len(a.Body)<=16384&&ValidateEmbeds(a.Embeds)
+ return resourceAt(a.Application,origin,"apps")&&resourceAt(a.Installation,audience,"installations")&&resourceAt(a.Community,audience,"communities")&&resourceAt(a.Channel,audience,"channels")&&a.Epoch>0&&a.Epoch<=9223372036854775807&&requestPattern.MatchString(a.RequestID)&&utf8.ValidString(a.Body)&&strings.TrimSpace(a.Body)!=""&&len(a.Body)<=16384&&ValidateEmbeds(a.Embeds)&&ValidateComponents(a.Components)
 }
 
 // ExecuteSend runs only after authenticating the application authority.
@@ -65,7 +66,12 @@ func ExecuteSend(ctx context.Context,tx *sql.Tx,origin,audience string,a SendAct
  if !errors.Is(err,sql.ErrNoRows){return "",err}
  message=audience+"/messages/"+actionID(a)
  embeds,err:=encodeEmbeds(a.Embeds);if err!=nil{return "",err}
- _,err=tx.ExecContext(ctx,"INSERT INTO messages(id,community_id,channel_id,bot_installation_id,body,embeds) VALUES($1,$2,$3,$4,$5,$6::jsonb)",message,a.Community,a.Channel,a.Installation,a.Body,embeds)
+ components,err:=encodeComponents(a.Components);if err!=nil{return "",err}
+ if len(a.Components)>0{
+  if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM app_installation_scopes WHERE installation_id=$1 AND scope='commands.receive')",a.Installation).Scan(&allowed);err!=nil{return "",err}
+  if !allowed{return "",ErrDenied}
+ }
+ _,err=tx.ExecContext(ctx,"INSERT INTO messages(id,community_id,channel_id,bot_installation_id,body,embeds,components) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)",message,a.Community,a.Channel,a.Installation,a.Body,embeds,components)
  if err!=nil{return "",err}
  _,err=tx.ExecContext(ctx,"INSERT INTO bot_actions(application_id,request_id,payload_hash,message_id) VALUES($1,$2,$3,$4)",a.Application,a.RequestID,hash[:],message)
  return message,err
@@ -92,6 +98,7 @@ func ProjectEvent(ctx context.Context,tx *sql.Tx,origin,audience,id string,body 
  var e struct{Type string `json:"type"`;Data json.RawMessage `json:"data"`}
  if err:=json.Unmarshal(body,&e);err!=nil{return ErrInvalid}
  if e.Type=="installation.revoked" {var d Revocation;if json.Unmarshal(e.Data,&d)!=nil{return ErrInvalid};return AcceptRevocation(ctx,tx,origin,audience,d)}
+ if e.Type=="component.interaction"{var d ComponentInteraction;if json.Unmarshal(e.Data,&d)!=nil{return federation.ErrInvalidAction};return AcceptComponent(ctx,tx,origin,audience,id,body,d)}
  if e.Type=="interaction.created"{var d Interaction;if json.Unmarshal(e.Data,&d)!=nil{return federation.ErrInvalidAction};return AcceptInteraction(ctx,tx,origin,audience,id,body,d)}
  if e.Type=="interaction.response"{
   var a ResponseAction
