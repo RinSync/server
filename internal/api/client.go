@@ -28,6 +28,8 @@ func(a *API) Register(m *http.ServeMux){
  m.HandleFunc("POST /api/v1/register",a.register)
  m.HandleFunc("POST /api/v1/login",a.login)
  m.HandleFunc("POST /api/v1/logout",a.require(a.logout))
+ m.HandleFunc("POST /api/v1/invites",a.require(a.createInvite))
+ m.HandleFunc("POST /api/v1/invites/join",a.require(a.joinInvite))
  m.HandleFunc("GET /api/v1/communities",a.require(a.listCommunities))
  m.HandleFunc("POST /api/v1/communities",a.require(a.createCommunity))
  m.HandleFunc("GET /api/v1/channels",a.require(a.listChannels))
