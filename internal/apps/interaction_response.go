@@ -102,7 +102,7 @@ func SubmitResponse(ctx context.Context,db *sql.DB,origin,audience,application s
  if err!=nil{return "",false,err};if !exists{return "",false,ErrDenied}
  payload,err:=json.Marshal(map[string]any{"version":"0.1","id":id,"origin":origin,"audience":audience,"type":"interaction.response","data":a})
  if err!=nil{return "",false,err}
- if err=federation.Enqueue(ctx,tx,origin,id,audience,payload);err!=nil{return "",false,err}
+ if err=federation.EnqueueOrdered(ctx,tx,origin,id,audience,a.Interaction,payload);err!=nil{return "",false,err}
  return id,true,tx.Commit()
 }
 
