@@ -93,7 +93,10 @@ func ProjectEvent(ctx context.Context,tx *sql.Tx,origin,audience,id string,body 
  if e.Type!="bot.message.send"{return AcceptBotEvent(ctx,tx,origin,audience,id,body)}
  var a SendAction
  d:=json.NewDecoder(bytes.NewReader(e.Data));d.DisallowUnknownFields()
- if d.Decode(&a)!=nil||id!=actionID(a){return ErrInvalid}
+ if d.Decode(&a)!=nil||id!=actionID(a){return federation.ErrInvalidAction}
  _,err:=ExecuteSend(ctx,tx,origin,audience,a)
+ if errors.Is(err,ErrDenied){return federation.ErrForbidden}
+ if errors.Is(err,ErrInvalid){return federation.ErrInvalidAction}
+ if errors.Is(err,ErrConflict){return federation.ErrEventConflict}
  return err
 }
