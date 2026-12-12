@@ -40,3 +40,10 @@ func(p *PeerRegistry) Resolve(origin,keyID string)(PeerKey,bool){
  if !ok{return PeerKey{},false}
  return PeerKey{Origin:origin,ID:keyID,PublicKey:append(ed25519.PublicKey(nil),k...)},true
 }
+
+// AllowsOrigin reports whether an operator configured at least one trusted key.
+func(p *PeerRegistry) AllowsOrigin(origin string)bool{
+ if p==nil{return false}
+ for k:=range p.keys{if k.origin==origin{return true}}
+ return false
+}
