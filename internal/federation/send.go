@@ -12,6 +12,10 @@ import (
  "time"
 )
 
+type DeliveryError struct { Status int }
+func(e *DeliveryError) Error()string{return fmt.Sprintf("delivery rejected: HTTP %d",e.Status)}
+func(e *DeliveryError) Permanent()bool{return e.Status==400||e.Status==403||e.Status==409||e.Status==413||e.Status==422}
+
 type Sender struct {
  origin,keyID string
  key ed25519.PrivateKey
@@ -44,6 +48,6 @@ func(s *Sender) Deliver(ctx context.Context,audience string,body []byte)error{
  res,err:=s.client.Do(req)
  if err!=nil{return err}
  defer res.Body.Close()
- if res.StatusCode!=http.StatusNoContent{return fmt.Errorf("delivery rejected: HTTP %d",res.StatusCode)}
+ if res.StatusCode!=http.StatusNoContent{return &DeliveryError{Status:res.StatusCode}}
  return nil
 }
