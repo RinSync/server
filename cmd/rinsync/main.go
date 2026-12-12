@@ -2,6 +2,7 @@ package main
 
 import (
  "context"
+ "crypto/ed25519"
  "database/sql"
  "encoding/json"
  "log"
@@ -16,6 +17,7 @@ import (
 
  "github.com/RinSync/server/internal/federation"
  "github.com/RinSync/server/internal/api"
+ "github.com/RinSync/server/internal/apps"
  "github.com/RinSync/server/internal/auth"
  "github.com/RinSync/server/internal/community"
  _ "github.com/lib/pq"
@@ -52,25 +54,34 @@ func main() {
   err=db.PingContext(ctx)
   if err==nil {
    var ready bool
-   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL AND to_regclass('community_invites') IS NOT NULL").Scan(&ready)
+   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL AND to_regclass('community_invites') IS NOT NULL AND to_regclass('applications') IS NOT NULL AND to_regclass('application_scopes') IS NOT NULL").Scan(&ready)
    if !ready && err==nil {cancel();log.Fatal("apply federation migrations before starting")}
   }
   cancel()
   if err!=nil{log.Fatal("database unavailable")}
-  api.New(auth.Accounts{DB:db,Origin:origin},auth.Sessions{DB:db},community.Store{DB:db,Origin:origin},os.Getenv("RINSYNC_ALLOW_REGISTRATION")=="true").Register(mux)
+  clientAPI:=api.New(auth.Accounts{DB:db,Origin:origin},auth.Sessions{DB:db},community.Store{DB:db,Origin:origin},os.Getenv("RINSYNC_ALLOW_REGISTRATION")=="true")
+  clientAPI.Register(mux)
   if enabled {
   file,err:=os.Open(peersPath)
   if err!=nil{log.Fatal("cannot open peer configuration")}
   peers,err:=federation.LoadPeers(file)
   file.Close()
   if err!=nil{log.Fatal("invalid peer configuration")}
+  var signingKey ed25519.PrivateKey
   if seedPath!="" {
+   signingKey,err=federation.LoadSigningKey(seedPath)
+   if err!=nil{log.Fatal("invalid application signing key")}
+   clientAPI.RegisterApplicationRegistry(mux,apps.Registry{DB:db,Origin:origin,KeyID:keyID,Key:signingKey})
    sender,err:=federation.LoadSender(origin,keyID,seedPath,peers)
    if err!=nil{log.Fatal("invalid outbound signing configuration")}
    keyIDs=append(keyIDs,keyID)
    workerDone=make(chan struct{})
    go func(){defer close(workerDone);federation.Outbox{DB:db,Sender:sender}.Run(runCtx,func(error){log.Print("outbox worker failed")})}()
   }
+  clientAPI.RegisterApplications(mux,apps.Installer{DB:db,Origin:origin,Resolve:func(o,k string)(ed25519.PublicKey,bool){
+   if o==origin {if len(signingKey)==ed25519.PrivateKeySize && k==keyID{return signingKey.Public().(ed25519.PublicKey),true};return nil,false}
+   peer,ok:=peers.Resolve(o,k);return peer.PublicKey,ok
+  }})
   mux.Handle(federation.InboxPath,federation.Receiver{Store:federation.Inbox{DB:db},Verifier:federation.HTTPVerifier{Audience:origin,Resolve:peers.Resolve},Audience:origin})
   }
  }
