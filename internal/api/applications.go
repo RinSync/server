@@ -40,6 +40,17 @@ func(a *API) RegisterApplications(m *http.ServeMux,installer apps.Installer){
   default:reply(w,200,commands)
   }
  }))
+ m.HandleFunc("POST /api/v1/interactions/components",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
+  var in struct{Message string `json:"message_id"`;CustomID string `json:"custom_id"`;Values []string `json:"values"`}
+  if !decode(w,r,&in){return}
+  id,err:=installer.InvokeComponent(r.Context(),actor,in.Message,in.CustomID,in.Values)
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_component")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,202,map[string]string{"interaction_id":id,"status":"queued"})
+  }
+ }))
  m.HandleFunc("POST /api/v1/interactions",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
   var in struct{Community string `json:"community_id"`;Channel string `json:"channel_id"`;Installation string `json:"installation_id"`;Name string `json:"name"`;Arguments map[string]json.RawMessage `json:"arguments"`}
   if !decode(w,r,&in){return}
