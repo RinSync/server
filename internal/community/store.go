@@ -9,6 +9,7 @@ import (
  "strings"
  "unicode/utf8"
  "github.com/RinSync/server/internal/apps"
+ "github.com/RinSync/server/internal/media"
 )
 
 var ErrDenied=errors.New("community action denied")
@@ -49,6 +50,9 @@ func(s Store) CreateChannel(ctx context.Context,actor,communityID,name string)(s
 }
 
 func(s Store) SendMessage(ctx context.Context,actor,communityID,channelID,body string)(string,error){
+ return s.SendMessageWithAttachments(ctx,actor,communityID,channelID,body,nil)
+}
+func(s Store) SendMessageWithAttachments(ctx context.Context,actor,communityID,channelID,body string,attachments []string)(string,error){
  if !utf8.ValidString(body)||strings.TrimSpace(body)==""||len(body)>16384{return "",ErrInvalid}
  id,err:=s.id("messages");if err!=nil{return "",err}
  tx,err:=s.DB.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
@@ -59,6 +63,11 @@ func(s Store) SendMessage(ctx context.Context,actor,communityID,channelID,body s
  err=tx.QueryRowContext(ctx,"SELECT id FROM channels WHERE id=$1 AND community_id=$2 FOR SHARE",channelID,communityID).Scan(&channel)
  if errors.Is(err,sql.ErrNoRows){return "",ErrDenied};if err!=nil{return "",err}
  if _,err=tx.ExecContext(ctx,"INSERT INTO messages(id,community_id,channel_id,author_id,body) VALUES($1,$2,$3,$4,$5)",id,communityID,channelID,actor,body);err!=nil{return "",err}
+ if err=media.Bind(ctx,tx,s.Origin,actor,communityID,id,attachments);err!=nil{
+  if errors.Is(err,media.ErrInvalid){return "",ErrInvalid}
+  if errors.Is(err,media.ErrDenied){return "",ErrDenied}
+  return "",err
+ }
  if err=apps.FanoutMessage(ctx,tx,s.Origin,communityID,channelID,id,actor,body);err!=nil{return "",err}
  if err=tx.Commit();err!=nil{return "",err}
  return id,nil
