@@ -40,13 +40,20 @@ func signatureBase(target,digest,origin,audience,params string)[]byte{
 // SignRequest signs the restricted RinSync inbox profile. The request body
 // must contain exactly body; the caller must use HTTPS and forbid redirects.
 func SignRequest(r *http.Request,body []byte,origin,audience,keyID string,key ed25519.PrivateKey,now time.Time)error{
- if r==nil||r.URL==nil||r.Method!="POST"||!validOrigin(origin)||!validOrigin(audience)||r.URL.String()!=audience+InboxPath||r.URL.User!=nil||r.Host!=""&&r.Host!=r.URL.Host||!keyPattern.MatchString(keyID)||len(key)!=ed25519.PrivateKeySize||len(body)==0||len(body)>1048576||now.Unix()<0{return ErrInvalidSignature}
+ return signAt(r,body,origin,audience,keyID,key,now,InboxPath)
+}
+const MediaFetchPath="/federation/v1/media/fetch"
+func SignMediaRequest(r *http.Request,body []byte,origin,audience,keyID string,key ed25519.PrivateKey,now time.Time)error{
+ return signAt(r,body,origin,audience,keyID,key,now,MediaFetchPath)
+}
+func signAt(r *http.Request,body []byte,origin,audience,keyID string,key ed25519.PrivateKey,now time.Time,path string)error{
+ if r==nil||r.URL==nil||r.Method!="POST"||!validOrigin(origin)||!validOrigin(audience)||r.URL.String()!=audience+path||r.URL.User!=nil||r.Host!=""&&r.Host!=r.URL.Host||!keyPattern.MatchString(keyID)||len(key)!=ed25519.PrivateKeySize||len(body)==0||len(body)>1048576||now.Unix()<0{return ErrInvalidSignature}
  nonce:=make([]byte,16);if _,e:=rand.Read(nonce);e!=nil{return e}
  n:=base64.RawURLEncoding.EncodeToString(nonce)
  params:=fmt.Sprintf("%s;created=%d;expires=%d;nonce=\"%s\";keyid=\"%s\";alg=\"ed25519\"",covered,now.Unix(),now.Add(2*time.Minute).Unix(),n,keyID)
  sum:=sha256.Sum256(body)
  digest:="sha-256=:"+base64.StdEncoding.EncodeToString(sum[:])+":"
- sig:=ed25519.Sign(key,signatureBase(audience+InboxPath,digest,origin,audience,params))
+ sig:=ed25519.Sign(key,signatureBase(audience+path,digest,origin,audience,params))
  if r.Header==nil{r.Header=make(http.Header)}
  r.Header.Set("Content-Digest",digest)
  r.Header.Set("Rinsync-Origin",origin)
@@ -64,8 +71,14 @@ type HTTPVerifier struct {
  Now func()time.Time
 }
 func(v HTTPVerifier) VerifyRequest(r *http.Request,body []byte)(AcceptedEvent,error){
+ return v.verifyAt(r,body,InboxPath)
+}
+func(v HTTPVerifier) VerifyMediaRequest(r *http.Request,body []byte)(AcceptedEvent,error){
+ return v.verifyAt(r,body,MediaFetchPath)
+}
+func(v HTTPVerifier) verifyAt(r *http.Request,body []byte,path string)(AcceptedEvent,error){
  fail:=func()(AcceptedEvent,error){return AcceptedEvent{},ErrInvalidSignature}
- if r==nil||r.URL==nil||r.Method!="POST"||!validOrigin(v.Audience)||v.Resolve==nil||r.URL.EscapedPath()!=InboxPath||r.URL.RawQuery!=""||r.URL.ForceQuery||r.URL.IsAbs()||r.RequestURI!=InboxPath||r.Host!=strings.TrimPrefix(v.Audience,"https://"){return fail()}
+ if r==nil||r.URL==nil||r.Method!="POST"||!validOrigin(v.Audience)||v.Resolve==nil||r.URL.EscapedPath()!=path||r.URL.RawQuery!=""||r.URL.ForceQuery||r.URL.IsAbs()||r.RequestURI!=path||r.Host!=strings.TrimPrefix(v.Audience,"https://"){return fail()}
  origin,ok:=one(r.Header,"Rinsync-Origin");if !ok||!validOrigin(origin){return fail()}
  aud,ok:=one(r.Header,"Rinsync-Audience");if !ok||aud!=v.Audience{return fail()}
  input,ok:=one(r.Header,"Signature-Input");if !ok||len(input)>1024{return fail()}
@@ -80,7 +93,7 @@ func(v HTTPVerifier) VerifyRequest(r *http.Request,body []byte)(AcceptedEvent,er
  sig,e:=base64.StdEncoding.Strict().DecodeString(strings.TrimSuffix(strings.TrimPrefix(signature,"sig1=:"),":"));if e!=nil||len(sig)!=64{return fail()}
  peer,ok:=v.Resolve(origin,m[4]);if !ok{return fail()}
  now:=time.Now();if v.Now!=nil{now=v.Now()}
- in:=VerifyInput{Origin:origin,KeyID:m[4],Audience:aud,Nonce:m[3],Created:time.Unix(created,0),Expires:time.Unix(expires,0),Body:body,Digest:sum[:],Base:signatureBase(aud+InboxPath,digest,origin,aud,strings.TrimPrefix(input,"sig1=")),Signature:sig}
+ in:=VerifyInput{Origin:origin,KeyID:m[4],Audience:aud,Nonce:m[3],Created:time.Unix(created,0),Expires:time.Unix(expires,0),Body:body,Digest:sum[:],Base:signatureBase(aud+path,digest,origin,aud,strings.TrimPrefix(input,"sig1=")),Signature:sig}
  if e:=Verify(peer,in,v.Audience,now);e!=nil{return fail()}
  return AcceptedEvent{Origin:origin,Audience:aud,Nonce:m[3],ExpiresAt:in.Expires,Body:bytes.Clone(body)},nil
 }
