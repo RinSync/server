@@ -21,6 +21,8 @@ type API struct {
  authSlots chan struct{}
  Hub *Hub
  MediaFiles *media.Filesystem
+ MediaObjects *media.S3
+ MediaWriteBackend string
 }
 
 func New(accounts auth.Accounts,sessions auth.Sessions,communities community.Store,allowRegistration bool)*API{
