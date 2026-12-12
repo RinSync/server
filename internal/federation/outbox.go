@@ -20,7 +20,7 @@ func(o Outbox) RunOne(ctx context.Context)(bool,error){
  var origin,id,audience string
  var body []byte
  var attempts int
- err=tx.QueryRowContext(ctx,"SELECT origin,event_id,audience,body,attempts FROM federation_outbox WHERE delivered_at IS NULL AND cancelled_at IS NULL AND next_attempt_at<=now() AND origin=$1 ORDER BY next_attempt_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED",o.Sender.origin).Scan(&origin,&id,&audience,&body,&attempts)
+ err=tx.QueryRowContext(ctx,"SELECT origin,event_id,audience,body,attempts FROM federation_outbox WHERE delivered_at IS NULL AND cancelled_at IS NULL AND failed_at IS NULL AND next_attempt_at<=now() AND origin=$1 ORDER BY next_attempt_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED",o.Sender.origin).Scan(&origin,&id,&audience,&body,&attempts)
  if errors.Is(err,sql.ErrNoRows){return false,nil}
  if err!=nil{return false,err}
  err=o.Sender.Deliver(ctx,audience,body)
@@ -28,6 +28,12 @@ func(o Outbox) RunOne(ctx context.Context)(bool,error){
   _,err=tx.ExecContext(ctx,"UPDATE federation_outbox SET delivered_at=now() WHERE origin=$1 AND event_id=$2 AND audience=$3",origin,id,audience)
  }else{
   if ctx.Err()!=nil{return false,ctx.Err()}
+  var rejection *DeliveryError
+  if errors.As(err,&rejection)&&rejection.Permanent(){
+   _,err=tx.ExecContext(ctx,"UPDATE federation_outbox SET failed_at=now(),failure_status=$4 WHERE origin=$1 AND event_id=$2 AND audience=$3",origin,id,audience,rejection.Status)
+   if err!=nil{return false,err}
+   return true,tx.Commit()
+  }
   delay:=retryDelay(attempts)
   _,err=tx.ExecContext(ctx,"UPDATE federation_outbox SET attempts=LEAST(attempts::bigint+1,2147483647)::integer,next_attempt_at=now()+($4::bigint * interval '1 second') WHERE origin=$1 AND event_id=$2 AND audience=$3",origin,id,audience,int64(delay/time.Second))
  }
