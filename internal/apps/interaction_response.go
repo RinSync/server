@@ -100,7 +100,7 @@ func SubmitResponse(ctx context.Context,db *sql.DB,origin,audience,application s
  }
  // Only an interaction actually delivered to this bot may be answered.
  var exists bool
- err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM bot_events WHERE origin=$1 AND application_id=$2 AND body->>'type'='interaction.created' AND body->'data'->>'interaction_id'=$3)",audience,application,a.Interaction).Scan(&exists)
+ err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM bot_events WHERE origin=$1 AND application_id=$2 AND body->>'type' IN ('interaction.created','component.interaction') AND body->'data'->>'interaction_id'=$3)",audience,application,a.Interaction).Scan(&exists)
  if err!=nil{return "",false,err};if !exists{return "",false,ErrDenied}
  payload,err:=json.Marshal(map[string]any{"version":"0.1","id":id,"origin":origin,"audience":audience,"type":"interaction.response","data":a})
  if err!=nil{return "",false,err}
@@ -112,6 +112,7 @@ type InteractionResponse struct {
  State string `json:"state"`
  Ephemeral bool `json:"ephemeral"`
  Body string `json:"body"`
+ Embeds []Embed `json:"embeds,omitempty"`
 }
 
 // ReadResponse permits only the original invoker for ephemeral responses.
