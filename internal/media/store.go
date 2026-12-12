@@ -18,7 +18,7 @@ const MaxAttachments=10
 var ErrInvalid=errors.New("invalid attachment")
 var ErrDenied=errors.New("attachment access denied")
 var ErrQuota=errors.New("attachment quota exceeded")
-type Store struct{DB *sql.DB;Origin string; Files *Filesystem}
+type Store struct{DB *sql.DB;Origin string; Files *Filesystem; Objects *S3; WriteBackend string}
 type Attachment struct {
  ID string `json:"id"`
  Filename string `json:"filename"`
@@ -55,14 +55,18 @@ func(s Store) Upload(ctx context.Context,actor,community,filename string,content
  b:=make([]byte,16);if _,err=rand.Read(b);err!=nil{return out,err}
  hash:=sha256.Sum256(content)
  out=Attachment{ID:s.Origin+"/attachments/"+hex.EncodeToString(b),Filename:filename,ContentType:http.DetectContentType(content),Size:int64(len(content)),SHA256:hex.EncodeToString(hash[:])}
- if s.Files==nil{
+ backend:=s.WriteBackend
+ if backend==""{if s.Files!=nil{backend="filesystem"}else{backend="postgres"}}
+ if backend=="postgres"{
   _,err=tx.ExecContext(ctx,"INSERT INTO media_uploads(id,owner_id,community_id,filename,content_type,sha256,content,size_bytes) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",out.ID,actor,community,filename,out.ContentType,hash[:],content,out.Size)
   if err!=nil{return Attachment{},err};return out,tx.Commit()
  }
  key:=hex.EncodeToString(b)
  // Do not delete published objects on uncertain SQL commits.
- if err=s.Files.Put(ctx,key,content);err!=nil{return Attachment{},err}
- _,err=tx.ExecContext(ctx,"INSERT INTO media_uploads(id,owner_id,community_id,filename,content_type,sha256,size_bytes,storage_backend,storage_key) VALUES($1,$2,$3,$4,$5,$6,$7,'filesystem',$8)",out.ID,actor,community,filename,out.ContentType,hash[:],out.Size,key)
+ target:=s.blobBackend(backend)
+ if target==nil{return Attachment{},errors.New("configured media backend unavailable")}
+ if err=target.Put(ctx,key,content);err!=nil{return Attachment{},err}
+ _,err=tx.ExecContext(ctx,"INSERT INTO media_uploads(id,owner_id,community_id,filename,content_type,sha256,size_bytes,storage_backend,storage_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",out.ID,actor,community,filename,out.ContentType,hash[:],out.Size,backend,key)
  if err!=nil{return Attachment{},err}
  return out,tx.Commit()
 }
@@ -91,11 +95,17 @@ func(s Store) Download(ctx context.Context,actor,id string)(Attachment,[]byte,er
  out.SHA256=hex.EncodeToString(hash)
  switch backend{
  case "postgres":
- case "filesystem":
-  if s.Files==nil||!key.Valid{return out,nil,errors.New("filesystem backend unavailable")}
-  data,err=s.Files.Get(ctx,key.String,out.Size);if err!=nil{return out,nil,err}
+ case "filesystem","s3":
+  target:=s.blobBackend(backend)
+  if target==nil||!key.Valid{return out,nil,errors.New("media backend unavailable")}
+  data,err=target.Get(ctx,key.String,out.Size);if err!=nil{return out,nil,err}
  default:return out,nil,errors.New("unknown media backend")
  }
  if !verifyBlob(data,out.Size,out.SHA256){return out,nil,errors.New("media integrity mismatch")}
  return out,data,nil
+}
+
+func(s Store) blobBackend(name string)BlobBackend{
+ switch name{case "filesystem":if s.Files!=nil{return s.Files};case "s3":if s.Objects!=nil{return s.Objects}}
+ return nil
 }
