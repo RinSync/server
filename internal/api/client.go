@@ -18,10 +18,11 @@ type API struct {
  Communities community.Store
  AllowRegistration bool
  authSlots chan struct{}
+ Hub *Hub
 }
 
 func New(accounts auth.Accounts,sessions auth.Sessions,communities community.Store,allowRegistration bool)*API{
- return &API{Accounts:accounts,Sessions:sessions,Communities:communities,AllowRegistration:allowRegistration,authSlots:make(chan struct{},2)}
+ return &API{Accounts:accounts,Sessions:sessions,Communities:communities,AllowRegistration:allowRegistration,authSlots:make(chan struct{},2),Hub:NewHub()}
 }
 
 func(a *API) Register(m *http.ServeMux){
@@ -36,6 +37,7 @@ func(a *API) Register(m *http.ServeMux){
  m.HandleFunc("POST /api/v1/channels",a.require(a.createChannel))
  m.HandleFunc("GET /api/v1/messages",a.require(a.listMessages))
  m.HandleFunc("POST /api/v1/messages",a.require(a.sendMessage))
+ m.HandleFunc("GET /api/v1/events",a.require(a.events))
 }
 
 func reply(w http.ResponseWriter,status int,v any){
@@ -117,5 +119,5 @@ func(a *API) listMessages(w http.ResponseWriter,r *http.Request,actor,token stri
 }
 func(a *API) sendMessage(w http.ResponseWriter,r *http.Request,actor,token string){
  var in struct{CommunityID string `json:"community_id"`;ChannelID string `json:"channel_id"`;Body string `json:"body"`};if !decode(w,r,&in){return}
- id,err:=a.Communities.SendMessage(r.Context(),actor,in.CommunityID,in.ChannelID,in.Body);if !communityError(w,err){reply(w,201,map[string]string{"id":id})}
+ id,err:=a.Communities.SendMessage(r.Context(),actor,in.CommunityID,in.ChannelID,in.Body);if !communityError(w,err){a.Hub.Publish(in.ChannelID);reply(w,201,map[string]string{"id":id})}
 }
