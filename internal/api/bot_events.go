@@ -22,13 +22,13 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
   }
  }
  m.HandleFunc("POST /api/v1/bot/interactions/respond",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
-  var in struct{Interaction string `json:"interaction_id"`; RequestID string `json:"request_id"`; Kind string `json:"kind"`; Ephemeral bool `json:"ephemeral"`; Body string `json:"body"`}
+  var in struct{Interaction string `json:"interaction_id"`; RequestID string `json:"request_id"`; Kind string `json:"kind"`; Ephemeral bool `json:"ephemeral"`; Body string `json:"body"`; Embeds []apps.Embed `json:"embeds"`}
   if !decode(w,r,&in){return}
   u,err:=url.Parse(in.Interaction)
   if err!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil{fail(w,400,"invalid_interaction");return}
   audience:="https://"+u.Host
   if audience!=origin&&(allowed==nil||!allowed(audience)){fail(w,403,"untrusted_destination");return}
-  result,queued,err:=apps.SubmitResponse(r.Context(),queue.DB,origin,audience,app,apps.ResponseAction{Interaction:in.Interaction,RequestID:in.RequestID,Kind:in.Kind,Ephemeral:in.Ephemeral,Body:in.Body})
+  result,queued,err:=apps.SubmitResponse(r.Context(),queue.DB,origin,audience,app,apps.ResponseAction{Interaction:in.Interaction,RequestID:in.RequestID,Kind:in.Kind,Ephemeral:in.Ephemeral,Body:in.Body,Embeds:in.Embeds})
   switch{
   case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_response")
   case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
@@ -57,13 +57,14 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
    Epoch uint64 `json:"epoch"`
    RequestID string `json:"request_id"`
    Body string `json:"body"`
+   Embeds []apps.Embed `json:"embeds"`
   }
   if !decode(w,r,&in){return}
   u,err:=url.Parse(in.Community)
   if err!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil{fail(w,400,"invalid_community");return}
   audience:="https://"+u.Host
   if audience!=origin&&(allowed==nil||!allowed(audience)){fail(w,403,"untrusted_destination");return}
-  action:=apps.SendAction{Installation:in.Installation,Community:in.Community,Channel:in.Channel,Epoch:in.Epoch,RequestID:in.RequestID,Body:in.Body}
+  action:=apps.SendAction{Installation:in.Installation,Community:in.Community,Channel:in.Channel,Epoch:in.Epoch,RequestID:in.RequestID,Body:in.Body,Embeds:in.Embeds}
   result,queued,err:=apps.SubmitSend(r.Context(),queue.DB,origin,audience,app,action)
   switch {
   case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_action")
