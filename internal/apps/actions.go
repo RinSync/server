@@ -91,6 +91,16 @@ func ProjectEvent(ctx context.Context,tx *sql.Tx,origin,audience,id string,body 
  if err:=json.Unmarshal(body,&e);err!=nil{return ErrInvalid}
  if e.Type=="installation.revoked" {var d Revocation;if json.Unmarshal(e.Data,&d)!=nil{return ErrInvalid};return AcceptRevocation(ctx,tx,origin,audience,d)}
  if e.Type=="interaction.created"{var d Interaction;if json.Unmarshal(e.Data,&d)!=nil{return federation.ErrInvalidAction};return AcceptInteraction(ctx,tx,origin,audience,id,body,d)}
+ if e.Type=="interaction.response"{
+  var a ResponseAction
+  d:=json.NewDecoder(bytes.NewReader(e.Data));d.DisallowUnknownFields()
+  if d.Decode(&a)!=nil||id!=responseID(a){return federation.ErrInvalidAction}
+  err:=ExecuteResponse(ctx,tx,origin,audience,a)
+  if errors.Is(err,ErrDenied){return federation.ErrForbidden}
+  if errors.Is(err,ErrInvalid){return federation.ErrInvalidAction}
+  if errors.Is(err,ErrConflict){return federation.ErrEventConflict}
+  return err
+ }
  if e.Type!="bot.message.send"{return AcceptBotEvent(ctx,tx,origin,audience,id,body)}
  var a SendAction
  d:=json.NewDecoder(bytes.NewReader(e.Data));d.DisallowUnknownFields()
