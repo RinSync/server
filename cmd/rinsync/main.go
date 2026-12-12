@@ -94,6 +94,7 @@ func main() {
    if o==origin {if len(signingKey)==ed25519.PrivateKeySize && k==keyID{return signingKey.Public().(ed25519.PublicKey),true};return nil,false}
    peer,ok:=peers.Resolve(o,k);return peer.PublicKey,ok
   }})
+  api.RegisterFederatedMedia(mux,mediaStore,federation.HTTPVerifier{Audience:origin,Resolve:peers.Resolve})
   mux.Handle(federation.InboxPath,federation.Receiver{Store:federation.Inbox{DB:db,Project:apps.ProjectEvent},Verifier:federation.HTTPVerifier{Audience:origin,Resolve:peers.Resolve},Audience:origin})
   }
  }
