@@ -90,7 +90,7 @@ func SubmitSend(ctx context.Context,db *sql.DB,origin,audience,application strin
  id:=actionID(a)
  payload,err:=json.Marshal(map[string]any{"version":"0.1","id":id,"origin":origin,"audience":audience,"type":"bot.message.send","data":a})
  if err!=nil{return "",false,err}
- if err=federation.Enqueue(ctx,tx,origin,id,audience,payload);err!=nil{return "",false,err}
+ if err=federation.EnqueueOrdered(ctx,tx,origin,id,audience,audience+"/messages/"+id,payload);err!=nil{return "",false,err}
  return id,true,tx.Commit()
 }
 
@@ -98,6 +98,16 @@ func ProjectEvent(ctx context.Context,tx *sql.Tx,origin,audience,id string,body 
  var e struct{Type string `json:"type"`;Data json.RawMessage `json:"data"`}
  if err:=json.Unmarshal(body,&e);err!=nil{return ErrInvalid}
  if e.Type=="installation.revoked" {var d Revocation;if json.Unmarshal(e.Data,&d)!=nil{return ErrInvalid};return AcceptRevocation(ctx,tx,origin,audience,d)}
+ if e.Type=="bot.message.mutate"{
+  var a MessageMutation
+  d:=json.NewDecoder(bytes.NewReader(e.Data));d.DisallowUnknownFields()
+  if d.Decode(&a)!=nil||id!=mutationID(a){return federation.ErrInvalidAction}
+  _,err:=ExecuteMutation(ctx,tx,origin,audience,a)
+  if errors.Is(err,ErrDenied){return federation.ErrForbidden}
+  if errors.Is(err,ErrInvalid){return federation.ErrInvalidAction}
+  if errors.Is(err,ErrConflict){return federation.ErrEventConflict}
+  return err
+ }
  if e.Type=="modal.submitted"{var d ModalSubmission;if json.Unmarshal(e.Data,&d)!=nil{return federation.ErrInvalidAction};return AcceptModalSubmission(ctx,tx,origin,audience,id,body,d)}
  if e.Type=="component.interaction"{var d ComponentInteraction;if json.Unmarshal(e.Data,&d)!=nil{return federation.ErrInvalidAction};return AcceptComponent(ctx,tx,origin,audience,id,body,d)}
  if e.Type=="interaction.created"{var d Interaction;if json.Unmarshal(e.Data,&d)!=nil{return federation.ErrInvalidAction};return AcceptInteraction(ctx,tx,origin,audience,id,body,d)}
