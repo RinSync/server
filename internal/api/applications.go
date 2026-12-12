@@ -11,6 +11,26 @@ import (
 // has been configured by the operator.
 func(a *API) RegisterApplications(m *http.ServeMux,installer apps.Installer){
  if installer.DB==nil||installer.Resolve==nil{return}
+ m.HandleFunc("GET /api/v1/commands",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
+  commands,err:=installer.AvailableCommands(r.Context(),actor,r.URL.Query().Get("community_id"))
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_community")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,200,commands)
+  }
+ }))
+ m.HandleFunc("POST /api/v1/interactions",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
+  var in struct{Community string `json:"community_id"`;Channel string `json:"channel_id"`;Installation string `json:"installation_id"`;Name string `json:"name"`}
+  if !decode(w,r,&in){return}
+  id,err:=installer.Invoke(r.Context(),actor,in.Community,in.Channel,in.Installation,in.Name)
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_interaction")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,202,map[string]string{"interaction_id":id,"status":"queued"})
+  }
+ }))
  m.HandleFunc("POST /api/v1/applications/revoke",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
  var in struct{Community string `json:"community_id"`; Installation string `json:"installation_id"`}
  if !decode(w,r,&in){return}
