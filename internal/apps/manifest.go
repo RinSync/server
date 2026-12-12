@@ -18,6 +18,7 @@ type Manifest struct {
  Origin string `json:"origin"`
  Name string `json:"name"`
  Scopes []string `json:"scopes"`
+ Commands []Command `json:"commands,omitempty"`
  Expires int64 `json:"expires"`
 }
 type SignedManifest struct {
@@ -40,6 +41,7 @@ func VerifyManifest(s SignedManifest,resolve KeyResolver,now time.Time)(Manifest
  if m.Expires<=now.Unix()||m.Expires>now.Add(7*24*time.Hour).Unix(){return Manifest{},invalid}
  seen:=map[string]bool{}
  for _,scope:=range m.Scopes{if !validScope(scope)||seen[scope]{return Manifest{},invalid};seen[scope]=true}
+ if !validateCommands(m.Commands)||(len(m.Commands)>0&&!seen["commands.receive"]){return Manifest{},invalid}
  key,ok:=resolve(m.Origin,s.KeyID)
  sig,err:=base64.StdEncoding.Strict().DecodeString(s.Signature)
  if !ok||err!=nil||len(key)!=ed25519.PublicKeySize||len(sig)!=ed25519.SignatureSize||!ed25519.Verify(key,append([]byte("RinSync-Manifest-v0.1\n"),body...),sig){return Manifest{},invalid}
