@@ -52,7 +52,7 @@ func main() {
   err=db.PingContext(ctx)
   if err==nil {
    var ready bool
-   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL").Scan(&ready)
+   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL AND to_regclass('community_invites') IS NOT NULL").Scan(&ready)
    if !ready && err==nil {cancel();log.Fatal("apply federation migrations before starting")}
   }
   cancel()
