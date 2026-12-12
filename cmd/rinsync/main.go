@@ -54,7 +54,7 @@ func main() {
   err=db.PingContext(ctx)
   if err==nil {
    var ready bool
-   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL AND to_regclass('community_invites') IS NOT NULL AND to_regclass('applications') IS NOT NULL AND to_regclass('application_scopes') IS NOT NULL").Scan(&ready)
+   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL AND to_regclass('community_invites') IS NOT NULL AND to_regclass('applications') IS NOT NULL AND to_regclass('application_scopes') IS NOT NULL AND to_regclass('application_tokens') IS NOT NULL").Scan(&ready)
    if !ready && err==nil {cancel();log.Fatal("apply federation migrations before starting")}
   }
   cancel()
@@ -72,6 +72,7 @@ func main() {
    signingKey,err=federation.LoadSigningKey(seedPath)
    if err!=nil{log.Fatal("invalid application signing key")}
    clientAPI.RegisterApplicationRegistry(mux,apps.Registry{DB:db,Origin:origin,KeyID:keyID,Key:signingKey})
+   clientAPI.RegisterBotTokens(mux,apps.Tokens{DB:db})
    sender,err:=federation.LoadSender(origin,keyID,seedPath,peers)
    if err!=nil{log.Fatal("invalid outbound signing configuration")}
    keyIDs=append(keyIDs,keyID)
