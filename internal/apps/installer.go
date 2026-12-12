@@ -37,6 +37,10 @@ func(s Installer) Install(ctx context.Context,actor,community string,signed Sign
  if err!=nil{return Installation{},err}
  n,err:=r.RowsAffected();if err!=nil{return Installation{},err};if n!=1{return Installation{},ErrConflict}
  for _,scope:=range scopes{if _,err=tx.ExecContext(ctx,"INSERT INTO app_installation_scopes(installation_id,scope) VALUES($1,$2)",id,scope);err!=nil{return Installation{},err}}
+ for _,scope:=range scopes{
+  if scope!="commands.receive"{continue}
+  for _,c:=range m.Commands{if _,err=tx.ExecContext(ctx,"INSERT INTO installation_commands(installation_id,name,description) VALUES($1,$2,$3)",id,c.Name,c.Description);err!=nil{return Installation{},err}}
+ }
  if err=tx.Commit();err!=nil{return Installation{},err}
  return Installation{ID:id,Community:community,Application:m.Application,Epoch:1,Scopes:append([]string(nil),scopes...)},nil
 }
