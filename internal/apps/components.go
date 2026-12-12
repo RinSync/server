@@ -83,7 +83,9 @@ type ComponentInteraction struct {
  Community string `json:"community_id"`
  Channel string `json:"channel_id"`
  Actor string `json:"actor_id"`
- Message string `json:"message_id"`
+ Message string `json:"message_id,omitempty"`
+ Response string `json:"source_response_id,omitempty"`
+ Followup string `json:"source_followup_id,omitempty"`
  CustomID string `json:"custom_id"`
  ComponentType string `json:"component_type"`
  Values []string `json:"values,omitempty"`
@@ -118,7 +120,7 @@ func(s Installer) InvokeComponent(ctx context.Context,actor,message,customID str
 }
 
 func AcceptComponent(ctx context.Context,tx *sql.Tx,origin,audience,id string,body []byte,d ComponentInteraction)error{
- if d.ID!=origin+"/interactions/"+id||!resourceAt(d.Application,audience,"apps")||!resourceAt(d.Installation,origin,"installations")||!resourceAt(d.Community,origin,"communities")||!resourceAt(d.Channel,origin,"channels")||!resourceAt(d.Message,origin,"messages")||!componentText(d.CustomID,100)||d.Actor==""||d.Epoch==0{return federation.ErrInvalidAction}
+ if d.ID!=origin+"/interactions/"+id||!resourceAt(d.Application,audience,"apps")||!resourceAt(d.Installation,origin,"installations")||!resourceAt(d.Community,origin,"communities")||!resourceAt(d.Channel,origin,"channels")||!validComponentSource(d,origin)||!componentText(d.CustomID,100)||d.Actor==""||d.Epoch==0{return federation.ErrInvalidAction}
  if d.ComponentType=="button"{if len(d.Values)!=0{return federation.ErrInvalidAction}}else if d.ComponentType=="select"{if len(d.Values)>25{return federation.ErrInvalidAction};seen:=map[string]bool{};for _,v:=range d.Values{if !componentText(v,100)||seen[v]{return federation.ErrInvalidAction};seen[v]=true}}else{return federation.ErrInvalidAction}
  if _,err:=tx.ExecContext(ctx,"SELECT pg_advisory_xact_lock(hashtextextended($1,0))",d.Installation);err!=nil{return err}
  _,err:=tx.ExecContext(ctx,"INSERT INTO bot_events(origin,event_id,application_id,body) SELECT $1,$2,a.id,$4::jsonb FROM applications a JOIN application_scopes s ON s.application_id=a.id AND s.scope='commands.receive' WHERE a.id=$3 AND NOT a.disabled AND NOT EXISTS(SELECT 1 FROM remote_installation_revocations WHERE installation_id=$5 AND origin=$1 AND application_id=$3) ON CONFLICT DO NOTHING",origin,id,d.Application,string(body),d.Installation)
