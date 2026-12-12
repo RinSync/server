@@ -12,6 +12,16 @@ import (
 // has been configured by the operator.
 func(a *API) RegisterApplications(m *http.ServeMux,installer apps.Installer){
  if installer.DB==nil||installer.Resolve==nil{return}
+ m.HandleFunc("GET /api/v1/interactions/followups",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
+  w.Header().Set("Cache-Control","no-store")
+  result,err:=installer.ReadFollowups(r.Context(),actor,r.URL.Query().Get("interaction_id"))
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_interaction")
+  case errors.Is(err,apps.ErrDenied):fail(w,404,"not_found")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,200,result)
+  }
+ }))
  m.HandleFunc("GET /api/v1/interactions/response",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
   response,err:=installer.ReadResponse(r.Context(),actor,r.URL.Query().Get("interaction_id"))
   switch{
