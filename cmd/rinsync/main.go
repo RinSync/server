@@ -15,6 +15,9 @@ import (
  "time"
 
  "github.com/RinSync/server/internal/federation"
+ "github.com/RinSync/server/internal/api"
+ "github.com/RinSync/server/internal/auth"
+ "github.com/RinSync/server/internal/community"
  _ "github.com/lib/pq"
 )
 
@@ -36,14 +39,10 @@ func main() {
  mux := http.NewServeMux()
  dsn, peersPath := os.Getenv("RINSYNC_DATABASE_URL"), os.Getenv("RINSYNC_PEERS_FILE")
  cert, key := os.Getenv("RINSYNC_TLS_CERT"), os.Getenv("RINSYNC_TLS_KEY")
- enabled := dsn != "" || peersPath != "" || seedPath != ""
- if enabled {
-  if dsn=="" || peersPath=="" || cert=="" || key=="" {log.Fatal("federation requires database, peer configuration and TLS certificate/key")}
-  file,err:=os.Open(peersPath)
-  if err!=nil{log.Fatal("cannot open peer configuration")}
-  peers,err:=federation.LoadPeers(file)
-  file.Close()
-  if err!=nil{log.Fatal("invalid peer configuration")}
+ enabled := peersPath != "" || seedPath != ""
+ if enabled && (dsn=="" || peersPath=="" || cert=="" || key==""){log.Fatal("federation requires database, peer configuration and TLS certificate/key")}
+ if dsn!="" {
+  if cert==""||key==""{log.Fatal("client API requires TLS")}
   db,err:=sql.Open("postgres",dsn)
   if err!=nil{log.Fatal("invalid database configuration")}
   defer db.Close()
@@ -53,11 +52,18 @@ func main() {
   err=db.PingContext(ctx)
   if err==nil {
    var ready bool
-   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL").Scan(&ready)
+   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL AND to_regclass('user_credentials') IS NOT NULL AND to_regclass('user_sessions') IS NOT NULL AND to_regclass('messages') IS NOT NULL").Scan(&ready)
    if !ready && err==nil {cancel();log.Fatal("apply federation migrations before starting")}
   }
   cancel()
   if err!=nil{log.Fatal("database unavailable")}
+  api.New(auth.Accounts{DB:db,Origin:origin},auth.Sessions{DB:db},community.Store{DB:db,Origin:origin},os.Getenv("RINSYNC_ALLOW_REGISTRATION")=="true").Register(mux)
+  if enabled {
+  file,err:=os.Open(peersPath)
+  if err!=nil{log.Fatal("cannot open peer configuration")}
+  peers,err:=federation.LoadPeers(file)
+  file.Close()
+  if err!=nil{log.Fatal("invalid peer configuration")}
   if seedPath!="" {
    sender,err:=federation.LoadSender(origin,keyID,seedPath,peers)
    if err!=nil{log.Fatal("invalid outbound signing configuration")}
@@ -66,6 +72,7 @@ func main() {
    go func(){defer close(workerDone);federation.Outbox{DB:db,Sender:sender}.Run(runCtx,func(error){log.Print("outbox worker failed")})}()
   }
   mux.Handle(federation.InboxPath,federation.Receiver{Store:federation.Inbox{DB:db},Verifier:federation.HTTPVerifier{Audience:origin,Resolve:peers.Resolve},Audience:origin})
+  }
  }
  mux.HandleFunc("GET /healthz", func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Content-Type","application/json")
