@@ -30,7 +30,7 @@ func(s Installer) Revoke(ctx context.Context,actor,community,installation string
  d.Installation=installation
  err=tx.QueryRowContext(ctx,"UPDATE app_installations SET epoch=CASE WHEN revoked THEN epoch ELSE epoch+1 END,revoked=true WHERE id=$1 AND community=$2 RETURNING application,epoch",installation,community).Scan(&d.Application,&d.Epoch)
  if errors.Is(err,sql.ErrNoRows){return ErrDenied};if err!=nil{return err}
- if _,err=tx.ExecContext(ctx,"UPDATE federation_outbox SET cancelled_at=now() WHERE origin=$1 AND delivered_at IS NULL AND cancelled_at IS NULL AND convert_from(body,'UTF8')::jsonb->>'type'='message.created' AND convert_from(body,'UTF8')::jsonb->'data'->>'installation_id'=$2",s.Origin,installation);err!=nil{return err}
+ if _,err=tx.ExecContext(ctx,"UPDATE federation_outbox SET cancelled_at=now() WHERE origin=$1 AND delivered_at IS NULL AND cancelled_at IS NULL AND convert_from(body,'UTF8')::jsonb->>'type' IN ('message.created','interaction.created') AND convert_from(body,'UTF8')::jsonb->'data'->>'installation_id'=$2",s.Origin,installation);err!=nil{return err}
  u,err:=url.Parse(d.Application);if err!=nil||!validResource(d.Application){return ErrInvalid}
  audience:="https://"+u.Host
  if audience==s.Origin{
