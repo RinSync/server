@@ -58,13 +58,14 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
    RequestID string `json:"request_id"`
    Body string `json:"body"`
    Embeds []apps.Embed `json:"embeds"`
+   Components []apps.ActionRow `json:"components"`
   }
   if !decode(w,r,&in){return}
   u,err:=url.Parse(in.Community)
   if err!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil{fail(w,400,"invalid_community");return}
   audience:="https://"+u.Host
   if audience!=origin&&(allowed==nil||!allowed(audience)){fail(w,403,"untrusted_destination");return}
-  action:=apps.SendAction{Installation:in.Installation,Community:in.Community,Channel:in.Channel,Epoch:in.Epoch,RequestID:in.RequestID,Body:in.Body,Embeds:in.Embeds}
+  action:=apps.SendAction{Installation:in.Installation,Community:in.Community,Channel:in.Channel,Epoch:in.Epoch,RequestID:in.RequestID,Body:in.Body,Embeds:in.Embeds,Components:in.Components}
   result,queued,err:=apps.SubmitSend(r.Context(),queue.DB,origin,audience,app,action)
   switch {
   case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_action")
