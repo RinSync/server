@@ -11,6 +11,9 @@ import (
  "time"
 )
 
+var ErrForbidden=errors.New("federation action forbidden")
+var ErrInvalidAction=errors.New("invalid federation action")
+
 const InboxPath = "/federation/v1/inbox"
 type ReceiverStore interface { Accept(context.Context,AcceptedEvent)(bool,error) }
 
@@ -52,6 +55,8 @@ func(h Receiver) ServeHTTP(w http.ResponseWriter,r *http.Request){
  accepted.Body=body
  _,err=h.Store.Accept(r.Context(),accepted)
  if errors.Is(err,ErrReplay)||errors.Is(err,ErrEventConflict){http.Error(w,"conflicting delivery",409);return}
+ if errors.Is(err,ErrForbidden){http.Error(w,"forbidden",403);return}
+ if errors.Is(err,ErrInvalidAction){http.Error(w,"invalid action",400);return}
  if err!=nil{http.Error(w,"storage unavailable",503);return}
  w.WriteHeader(http.StatusNoContent)
 }
