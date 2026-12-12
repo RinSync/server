@@ -20,7 +20,7 @@ func(o Outbox) RunOne(ctx context.Context)(bool,error){
  var origin,id,audience string
  var body []byte
  var attempts int
- err=tx.QueryRowContext(ctx,"SELECT origin,event_id,audience,body,attempts FROM federation_outbox WHERE delivered_at IS NULL AND cancelled_at IS NULL AND failed_at IS NULL AND next_attempt_at<=now() AND origin=$1 ORDER BY next_attempt_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED",o.Sender.origin).Scan(&origin,&id,&audience,&body,&attempts)
+ err=tx.QueryRowContext(ctx,"SELECT o.origin,o.event_id,o.audience,o.body,o.attempts FROM federation_outbox o WHERE o.delivered_at IS NULL AND o.cancelled_at IS NULL AND o.failed_at IS NULL AND o.next_attempt_at<=now() AND o.origin=$1 AND (o.stream_key IS NULL OR NOT EXISTS(SELECT 1 FROM federation_outbox p WHERE p.origin=o.origin AND p.audience=o.audience AND p.stream_key=o.stream_key AND p.stream_sequence<o.stream_sequence AND p.delivered_at IS NULL AND p.cancelled_at IS NULL AND p.failed_at IS NULL)) ORDER BY o.next_attempt_at,o.event_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED",o.Sender.origin).Scan(&origin,&id,&audience,&body,&attempts)
  if errors.Is(err,sql.ErrNoRows){return false,nil}
  if err!=nil{return false,err}
  err=o.Sender.Deliver(ctx,audience,body)
