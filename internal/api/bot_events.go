@@ -21,6 +21,17 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
    next(w,r,app)
   }
  }
+ m.HandleFunc("PUT /api/v1/bot/commands",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
+  var in struct{Commands []apps.Command `json:"commands"`}
+  if !decode(w,r,&in){return}
+  err:=(apps.Registry{DB:queue.DB,Origin:origin}).ReplaceCommands(r.Context(),app,in.Commands)
+  switch {
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_commands")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,204,nil)
+  }
+ }))
  m.HandleFunc("POST /api/v1/bot/messages",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
   var in struct{
    Installation string `json:"installation_id"`
