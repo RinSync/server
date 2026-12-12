@@ -26,6 +26,7 @@ func New(accounts auth.Accounts,sessions auth.Sessions,communities community.Sto
 }
 
 func(a *API) Register(m *http.ServeMux){
+ a.registerMedia(m)
  m.HandleFunc("POST /api/v1/register",a.register)
  m.HandleFunc("POST /api/v1/login",a.login)
  m.HandleFunc("POST /api/v1/logout",a.require(a.logout))
@@ -118,6 +119,6 @@ func(a *API) listMessages(w http.ResponseWriter,r *http.Request,actor,token stri
  v,err:=a.Communities.Messages(r.Context(),actor,id);if !communityError(w,err){reply(w,200,v)}
 }
 func(a *API) sendMessage(w http.ResponseWriter,r *http.Request,actor,token string){
- var in struct{CommunityID string `json:"community_id"`;ChannelID string `json:"channel_id"`;Body string `json:"body"`};if !decode(w,r,&in){return}
- id,err:=a.Communities.SendMessage(r.Context(),actor,in.CommunityID,in.ChannelID,in.Body);if !communityError(w,err){a.Hub.Publish(in.ChannelID);reply(w,201,map[string]string{"id":id})}
+ var in struct{CommunityID string `json:"community_id"`;ChannelID string `json:"channel_id"`;Body string `json:"body"`; Attachments []string `json:"attachments"`};if !decode(w,r,&in){return}
+ id,err:=a.Communities.SendMessageWithAttachments(r.Context(),actor,in.CommunityID,in.ChannelID,in.Body,in.Attachments);if !communityError(w,err){a.Hub.Publish(in.ChannelID);reply(w,201,map[string]string{"id":id})}
 }
