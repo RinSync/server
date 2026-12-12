@@ -22,6 +22,7 @@ type ResponseAction struct {
  Ephemeral bool `json:"ephemeral"`
  Body string `json:"body"`
  Embeds []Embed `json:"embeds,omitempty"`
+ Modal *Modal `json:"modal,omitempty"`
 }
 
 func responseID(a ResponseAction)string{
@@ -30,6 +31,8 @@ func responseID(a ResponseAction)string{
 }
 func validResponse(a ResponseAction,origin,audience string)bool{
  if !resourceAt(a.Application,origin,"apps")||!resourceAt(a.Interaction,audience,"interactions")||!requestPattern.MatchString(a.RequestID){return false}
+ if a.Kind=="modal"{return a.Body==""&&len(a.Embeds)==0&&!a.Ephemeral&&ValidateModal(a.Modal)}
+ if a.Modal!=nil{return false}
  switch a.Kind{
  case "defer","delete_reply":return a.Body==""&&len(a.Embeds)==0
  case "reply","edit_reply","follow_up":return utf8.ValidString(a.Body)&&strings.TrimSpace(a.Body)!=""&&len(a.Body)<=16384&&ValidateEmbeds(a.Embeds)
@@ -54,6 +57,14 @@ func ExecuteResponse(ctx context.Context,tx *sql.Tx,origin,audience string,a Res
  var fresh bool
  if err=tx.QueryRowContext(ctx,"SELECT created_at>now()-interval '15 minutes' FROM command_interactions WHERE id=$1",a.Interaction).Scan(&fresh);err!=nil{return err}
  if !fresh{return ErrDenied}
+ if a.Kind=="modal"{
+  if err=OpenModal(ctx,tx,a.Interaction,a.Modal);err!=nil{return err}
+  _,err=tx.ExecContext(ctx,"INSERT INTO interaction_response_requests(application_id,request_id,payload_hash) VALUES($1,$2,$3)",a.Application,a.RequestID,hash[:])
+  return err
+ }
+ var modalOpened bool
+ if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM interaction_modals WHERE interaction_id=$1)",a.Interaction).Scan(&modalOpened);err!=nil{return err}
+ if modalOpened{return ErrConflict}
  embeds,err:=encodeEmbeds(a.Embeds);if err!=nil{return err}
  var state string
  var ephemeral bool
@@ -100,7 +111,7 @@ func SubmitResponse(ctx context.Context,db *sql.DB,origin,audience,application s
  }
  // Only an interaction actually delivered to this bot may be answered.
  var exists bool
- err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM bot_events WHERE origin=$1 AND application_id=$2 AND body->>'type' IN ('interaction.created','component.interaction') AND body->'data'->>'interaction_id'=$3)",audience,application,a.Interaction).Scan(&exists)
+ err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM bot_events WHERE origin=$1 AND application_id=$2 AND body->>'type' IN ('interaction.created','component.interaction','modal.submitted') AND body->'data'->>'interaction_id'=$3)",audience,application,a.Interaction).Scan(&exists)
  if err!=nil{return "",false,err};if !exists{return "",false,ErrDenied}
  payload,err:=json.Marshal(map[string]any{"version":"0.1","id":id,"origin":origin,"audience":audience,"type":"interaction.response","data":a})
  if err!=nil{return "",false,err}
