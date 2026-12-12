@@ -21,6 +21,23 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
    next(w,r,app)
   }
  }
+ m.HandleFunc("POST /api/v1/bot/interactions/respond",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
+  var in struct{Interaction string `json:"interaction_id"`; RequestID string `json:"request_id"`; Kind string `json:"kind"`; Ephemeral bool `json:"ephemeral"`; Body string `json:"body"`}
+  if !decode(w,r,&in){return}
+  u,err:=url.Parse(in.Interaction)
+  if err!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil{fail(w,400,"invalid_interaction");return}
+  audience:="https://"+u.Host
+  if audience!=origin&&(allowed==nil||!allowed(audience)){fail(w,403,"untrusted_destination");return}
+  result,queued,err:=apps.SubmitResponse(r.Context(),queue.DB,origin,audience,app,apps.ResponseAction{Interaction:in.Interaction,RequestID:in.RequestID,Kind:in.Kind,Ephemeral:in.Ephemeral,Body:in.Body})
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_response")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case errors.Is(err,apps.ErrConflict)||errors.Is(err,federation.ErrEventConflict):fail(w,409,"response_conflict")
+  case err!=nil:fail(w,503,"unavailable")
+  case queued:reply(w,202,map[string]string{"status":"queued","event_id":result})
+  default:reply(w,200,map[string]string{"status":"accepted","event_id":result})
+  }
+ }))
  m.HandleFunc("PUT /api/v1/bot/commands",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
   var in struct{Commands []apps.Command `json:"commands"`}
   if !decode(w,r,&in){return}
