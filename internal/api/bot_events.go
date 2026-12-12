@@ -46,6 +46,16 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
   default:a.Hub.Publish(in.Channel);reply(w,201,map[string]string{"status":"created","message_id":result})
   }
  }))
+ m.HandleFunc("GET /api/v1/bot/actions",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
+  q:=r.URL.Query()
+  status,err:=apps.RemoteStatus(r.Context(),queue.DB,origin,app,q.Get("audience"),q.Get("event_id"))
+  switch {
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_action")
+  case errors.Is(err,apps.ErrDenied):fail(w,404,"not_found")
+  case err!=nil:fail(w,503,"unavailable")
+  default:reply(w,200,status)
+  }
+ }))
  m.HandleFunc("GET /api/v1/bot/events",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
   limit:=20
   if raw:=r.URL.Query().Get("limit");raw!=""{n,err:=strconv.Atoi(raw);if err!=nil||n<1||n>50{fail(w,400,"invalid_limit");return};limit=n}
