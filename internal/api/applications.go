@@ -2,6 +2,7 @@ package api
 
 import (
  "errors"
+ "encoding/json"
  "net/http"
 
  "github.com/RinSync/server/internal/apps"
@@ -21,9 +22,9 @@ func(a *API) RegisterApplications(m *http.ServeMux,installer apps.Installer){
   }
  }))
  m.HandleFunc("POST /api/v1/interactions",a.require(func(w http.ResponseWriter,r *http.Request,actor,session string){
-  var in struct{Community string `json:"community_id"`;Channel string `json:"channel_id"`;Installation string `json:"installation_id"`;Name string `json:"name"`}
+  var in struct{Community string `json:"community_id"`;Channel string `json:"channel_id"`;Installation string `json:"installation_id"`;Name string `json:"name"`;Arguments map[string]json.RawMessage `json:"arguments"`}
   if !decode(w,r,&in){return}
-  id,err:=installer.Invoke(r.Context(),actor,in.Community,in.Channel,in.Installation,in.Name)
+  id,err:=installer.Invoke(r.Context(),actor,in.Community,in.Channel,in.Installation,in.Name,in.Arguments)
   switch{
   case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_interaction")
   case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
