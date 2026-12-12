@@ -45,10 +45,10 @@ func(r Registry) Manifest(ctx context.Context,id string,now time.Time)(SignedMan
  defer rows.Close()
  for rows.Next(){var scope string;if err=rows.Scan(&scope);err!=nil{return SignedManifest{},err};m.Scopes=append(m.Scopes,scope)}
  if err=rows.Err();err!=nil{return SignedManifest{},err};rows.Close()
- commands,err:=tx.QueryContext(ctx,"SELECT name,description FROM application_commands WHERE application_id=$1 ORDER BY name",id)
+ commands,err:=tx.QueryContext(ctx,"SELECT name,description,options FROM application_commands WHERE application_id=$1 ORDER BY name",id)
  if err!=nil{return SignedManifest{},err}
  defer commands.Close()
- for commands.Next(){var c Command;if err=commands.Scan(&c.Name,&c.Description);err!=nil{return SignedManifest{},err};m.Commands=append(m.Commands,c)}
+ for commands.Next(){var c Command;var raw []byte;if err=commands.Scan(&c.Name,&c.Description,&raw);err!=nil{return SignedManifest{},err};c.Options,err=decodeOptions(raw);if err!=nil{return SignedManifest{},err};m.Commands=append(m.Commands,c)}
  if err=commands.Err();err!=nil{return SignedManifest{},err};commands.Close()
  if err=tx.Commit();err!=nil{return SignedManifest{},err}
  body,err:=json.Marshal(m);if err!=nil{return SignedManifest{},err}
