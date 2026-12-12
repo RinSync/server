@@ -8,6 +8,7 @@ import (
  "errors"
  "strings"
  "unicode/utf8"
+ "github.com/RinSync/server/internal/apps"
 )
 
 var ErrDenied=errors.New("community action denied")
@@ -58,6 +59,7 @@ func(s Store) SendMessage(ctx context.Context,actor,communityID,channelID,body s
  err=tx.QueryRowContext(ctx,"SELECT id FROM channels WHERE id=$1 AND community_id=$2 FOR SHARE",channelID,communityID).Scan(&channel)
  if errors.Is(err,sql.ErrNoRows){return "",ErrDenied};if err!=nil{return "",err}
  if _,err=tx.ExecContext(ctx,"INSERT INTO messages(id,community_id,channel_id,author_id,body) VALUES($1,$2,$3,$4,$5)",id,communityID,channelID,actor,body);err!=nil{return "",err}
+ if err=apps.FanoutMessage(ctx,tx,s.Origin,communityID,channelID,id,actor,body);err!=nil{return "",err}
  if err=tx.Commit();err!=nil{return "",err}
  return id,nil
 }
