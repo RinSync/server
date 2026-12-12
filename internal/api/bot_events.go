@@ -49,6 +49,23 @@ func(a *API) RegisterBotEvents(m *http.ServeMux,tokens apps.Tokens,queue apps.Ev
   default:reply(w,204,nil)
   }
  }))
+ m.HandleFunc("POST /api/v1/bot/messages/mutate",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
+  var in struct{Message string `json:"message_id"`;Installation string `json:"installation_id"`;Epoch uint64 `json:"epoch"`;RequestID string `json:"request_id"`;Kind string `json:"kind"`;Body string `json:"body"`;Embeds []apps.Embed `json:"embeds"`;Components []apps.ActionRow `json:"components"`}
+  if !decode(w,r,&in){return}
+  u,err:=url.Parse(in.Message)
+  if err!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil{fail(w,400,"invalid_message");return}
+  audience:="https://"+u.Host
+  if audience!=origin&&(allowed==nil||!allowed(audience)){fail(w,403,"untrusted_destination");return}
+  id,channel,queued,err:=apps.SubmitMutation(r.Context(),queue.DB,origin,audience,app,apps.MessageMutation{Message:in.Message,Installation:in.Installation,Epoch:in.Epoch,RequestID:in.RequestID,Kind:in.Kind,Body:in.Body,Embeds:in.Embeds,Components:in.Components})
+  switch{
+  case errors.Is(err,apps.ErrInvalid):fail(w,400,"invalid_mutation")
+  case errors.Is(err,apps.ErrDenied):fail(w,403,"forbidden")
+  case errors.Is(err,apps.ErrConflict)||errors.Is(err,federation.ErrEventConflict):fail(w,409,"request_conflict")
+  case err!=nil:fail(w,503,"unavailable")
+  case queued:reply(w,202,map[string]string{"status":"queued","event_id":id})
+  default:a.Hub.Publish(channel);reply(w,200,map[string]string{"status":"accepted","event_id":id})
+  }
+ }))
  m.HandleFunc("POST /api/v1/bot/messages",requireBot(func(w http.ResponseWriter,r *http.Request,app string){
   var in struct{
    Installation string `json:"installation_id"`
