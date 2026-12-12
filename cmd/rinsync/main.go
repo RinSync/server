@@ -9,6 +9,8 @@ import (
  "net/http"
  "net/url"
  "os"
+ "os/signal"
+ "syscall"
  "strings"
  "time"
 
@@ -17,6 +19,13 @@ import (
 )
 
 func main() {
+ runCtx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
+ defer stop()
+ var workerDone chan struct{}
+ keyIDs:=[]string{}
+ seedPath,keyID:=os.Getenv("RINSYNC_SIGNING_SEED_FILE"),os.Getenv("RINSYNC_SIGNING_KEY_ID")
+ if (seedPath=="")!=(keyID==""){log.Fatal("both signing seed and key ID required")}
+
  origin := os.Getenv("RINSYNC_ORIGIN")
  u, err := url.Parse(origin)
  if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(origin, "%?#") {
@@ -27,7 +36,7 @@ func main() {
  mux := http.NewServeMux()
  dsn, peersPath := os.Getenv("RINSYNC_DATABASE_URL"), os.Getenv("RINSYNC_PEERS_FILE")
  cert, key := os.Getenv("RINSYNC_TLS_CERT"), os.Getenv("RINSYNC_TLS_KEY")
- enabled := dsn != "" || peersPath != ""
+ enabled := dsn != "" || peersPath != "" || seedPath != ""
  if enabled {
   if dsn=="" || peersPath=="" || cert=="" || key=="" {log.Fatal("federation requires database, peer configuration and TLS certificate/key")}
   file,err:=os.Open(peersPath)
@@ -44,11 +53,18 @@ func main() {
   err=db.PingContext(ctx)
   if err==nil {
    var ready bool
-   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL").Scan(&ready)
+   err=db.QueryRowContext(ctx,"SELECT to_regclass('federation_inbox') IS NOT NULL AND to_regclass('federation_nonces') IS NOT NULL AND to_regclass('federation_outbox') IS NOT NULL").Scan(&ready)
    if !ready && err==nil {cancel();log.Fatal("apply federation migrations before starting")}
   }
   cancel()
   if err!=nil{log.Fatal("database unavailable")}
+  if seedPath!="" {
+   sender,err:=federation.LoadSender(origin,keyID,seedPath,peers)
+   if err!=nil{log.Fatal("invalid outbound signing configuration")}
+   keyIDs=append(keyIDs,keyID)
+   workerDone=make(chan struct{})
+   go func(){defer close(workerDone);federation.Outbox{DB:db,Sender:sender}.Run(runCtx,func(error){log.Print("outbox worker failed")})}()
+  }
   mux.Handle(federation.InboxPath,federation.Receiver{Store:federation.Inbox{DB:db},Verifier:federation.HTTPVerifier{Audience:origin,Resolve:peers.Resolve},Audience:origin})
  }
  mux.HandleFunc("GET /healthz", func(w http.ResponseWriter,r *http.Request){
@@ -57,14 +73,19 @@ func main() {
  })
  mux.HandleFunc("GET /.well-known/rinsync",func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Content-Type","application/json")
-  json.NewEncoder(w).Encode(map[string]any{"version":"0.1","origin":origin,"key_ids":[]string{},"federation_enabled":enabled})
+  json.NewEncoder(w).Encode(map[string]any{"version":"0.1","origin":origin,"key_ids":keyIDs,"federation_enabled":enabled})
  })
  srv:=&http.Server{Addr:addr,Handler:mux,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:10*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:16384}
+ go func(){<-runCtx.Done();ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();if srv.Shutdown(ctx)!=nil{srv.Close()}}()
  if cert!=""||key!="" {
   if cert==""||key==""{log.Fatal("both TLS files required")}
-  log.Fatal(srv.ListenAndServeTLS(cert,key))
+  err=srv.ListenAndServeTLS(cert,key)
+ } else {
+ host,_,addrErr:=net.SplitHostPort(addr)
+ if addrErr!=nil||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback(){log.Fatal("cleartext development listener must use loopback IP")}
+ err=srv.ListenAndServe()
  }
- host,_,err:=net.SplitHostPort(addr)
- if err!=nil||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback(){log.Fatal("cleartext development listener must use loopback IP")}
- log.Fatal(srv.ListenAndServe())
+ stop()
+ if workerDone!=nil{<-workerDone}
+ if err!=nil&&err!=http.ErrServerClosed{log.Fatal(err)}
 }
